@@ -7,12 +7,22 @@ use App\Models\Brand;
 use App\Models\Car;
 use App\Models\Payment;
 use App\Models\User;
+use App\Models\Maintenance;
 use Illuminate\Http\Request;
+
+// --- IMPORT PENTING AGAR TIDAK ERROR ---
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Auth;
+use Maatwebsite\Excel\Facades\Excel; // <--- WAJIB ADA
+use App\Imports\CarsImport;          // <--- WAJIB ADA
 
 class AdminController extends Controller
 {
-    // Dashboard with Charts Data
+    // ==========================================
+    // DASHBOARD
+    // ==========================================
     public function dashboard()
     {
         // Stats
@@ -45,7 +55,9 @@ class AdminController extends Controller
         ));
     }
 
-    // --- REPORTS ---
+    // ==========================================
+    // REPORTS (LAPORAN)
+    // ==========================================
     public function reports(Request $request)
     {
         $query = Booking::with(['user', 'car'])
@@ -104,7 +116,9 @@ class AdminController extends Controller
         exit;
     }
 
-    // --- CAR MANAGEMENT ---
+    // ==========================================
+    // CAR MANAGEMENT (MOBIL)
+    // ==========================================
     public function cars(Request $request)
     {
         $query = Car::with('brand');
@@ -130,7 +144,71 @@ class AdminController extends Controller
         return view('admin.cars.index', compact('cars'));
     }
 
-    // --- BOOKING MANAGEMENT ---
+    public function createCar()
+    {
+        $brands = Brand::all();
+        return view('admin.cars.create', compact('brands'));
+    }
+
+    public function storeCar(\App\Http\Requests\StoreCarRequest $request)
+    {
+        // Validasi sudah dihandle StoreCarRequest
+        $data = $request->all();
+        
+        // Fix: Menggunakan Str::slug
+        $data['slug'] = Str::slug($request->name) . '-' . Str::random(5);
+
+        // Upload Image Aman
+        if ($request->hasFile('image')) {
+            $path = $request->file('image')->store('cars', 'public');
+            $data['image'] = $path;
+        }
+
+        Car::create($data);
+
+        return redirect()->route('admin.cars.index')->with('success', 'Car created successfully');
+    }
+
+    public function editCar(Car $car)
+    {
+        $brands = Brand::all();
+        return view('admin.cars.edit', compact('car', 'brands'));
+    }
+
+    public function updateCar(\App\Http\Requests\UpdateCarRequest $request, Car $car)
+    {
+        $data = $request->all();
+
+        // Cek jika ada upload gambar baru
+        if ($request->hasFile('image')) {
+            // Hapus gambar lama jika ada fisiknya
+            if ($car->image && Storage::disk('public')->exists($car->image)) {
+                Storage::disk('public')->delete($car->image);
+            }
+            
+            // Upload gambar baru
+            $path = $request->file('image')->store('cars', 'public');
+            $data['image'] = $path;
+        }
+
+        $car->update($data);
+        return redirect()->route('admin.cars.index')->with('success', 'Car updated successfully');
+    }
+
+    public function destroyCar(Car $car)
+    {
+        // Hapus gambar fisik sebelum hapus data
+        if ($car->image && Storage::disk('public')->exists($car->image)) {
+            Storage::disk('public')->delete($car->image);
+        }
+
+        $car->delete();
+        return redirect()->route('admin.cars.index')->with('success', 'Car deleted successfully');
+    }
+
+    // ==========================================
+    // BOOKING MANAGEMENT
+    // ==========================================
     public function bookings(Request $request)
     {
         $query = Booking::with(['user', 'car']);
@@ -142,7 +220,7 @@ class AdminController extends Controller
                 $q->where('id', 'like', "%{$search}%")
                   ->orWhereHas('user', function($q2) use ($search) {
                       $q2->where('name', 'like', "%{$search}%")
-                         ->orWhere('email', 'like', "%{$search}%");
+                          ->orWhere('email', 'like', "%{$search}%");
                   });
             });
         }
@@ -168,63 +246,9 @@ class AdminController extends Controller
         return redirect()->back()->with('success', "Booking #{$booking->id} status updated to " . ucfirst($request->status));
     }
 
-    public function createCar()
-    {
-        $brands = Brand::all();
-        return view('admin.cars.create', compact('brands'));
-    }
-
-    public function storeCar(\App\Http\Requests\StoreCarRequest $request)
-    {
-        // Validation handled by StoreCarRequest
-
-        $data = $request->all();
-        $data['slug'] = \Str::slug($request->name) . '-' . \Str::random(5);
-
-        if ($request->hasFile('image')) {
-            $path = $request->file('image')->store('cars', 'public');
-            $data['image'] = $path;
-        }
-
-        Car::create($data);
-
-        return redirect()->route('admin.cars.index')->with('success', 'Car created successfully');
-    }
-
-    public function editCar(Car $car)
-    {
-        $brands = Brand::all();
-        return view('admin.cars.edit', compact('car', 'brands'));
-    }
-
-    public function updateCar(\App\Http\Requests\UpdateCarRequest $request, Car $car)
-    {
-        // Validation handled by UpdateCarRequest
-
-        $data = $request->all();
-
-        if ($request->hasFile('image')) {
-            // Delete old image
-            if ($car->image) {
-                Storage::disk('public')->delete($car->image);
-            }
-            $path = $request->file('image')->store('cars', 'public');
-            $data['image'] = $path;
-        }
-
-        $car->update($data);
-        return redirect()->route('admin.cars.index')->with('success', 'Car updated successfully');
-    }
-
-    public function destroyCar(Car $car)
-    {
-        if ($car->image) {
-            Storage::disk('public')->delete($car->image);
-        }
-        $car->delete();
-        return redirect()->route('admin.cars.index')->with('success', 'Car deleted successfully');
-    }
-    // --- BRAND MANAGEMENT ---
+    // ==========================================
+    // BRAND MANAGEMENT
+    // ==========================================
     public function brands()
     {
         $brands = Brand::withCount('cars')->latest()->paginate(10);
@@ -244,7 +268,7 @@ class AdminController extends Controller
         ]);
 
         $data = $request->all();
-        $data['slug'] = \Str::slug($request->name);
+        $data['slug'] = Str::slug($request->name);
 
         if ($request->hasFile('logo')) {
             $path = $request->file('logo')->store('brands', 'public');
@@ -269,12 +293,14 @@ class AdminController extends Controller
         ]);
 
         $data = $request->all();
-        $data['slug'] = \Str::slug($request->name);
+        $data['slug'] = Str::slug($request->name);
 
         if ($request->hasFile('logo')) {
-            if ($brand->logo) {
+            // Hapus logo lama
+            if ($brand->logo && Storage::disk('public')->exists($brand->logo)) {
                 Storage::disk('public')->delete($brand->logo);
             }
+            // Upload logo baru
             $path = $request->file('logo')->store('brands', 'public');
             $data['logo'] = $path;
         }
@@ -290,7 +316,8 @@ class AdminController extends Controller
             return back()->with('error', 'Cannot delete brand with associated cars.');
         }
 
-        if ($brand->logo) {
+        // Hapus logo fisik
+        if ($brand->logo && Storage::disk('public')->exists($brand->logo)) {
             Storage::disk('public')->delete($brand->logo);
         }
         
@@ -298,7 +325,10 @@ class AdminController extends Controller
 
         return redirect()->route('admin.brands.index')->with('success', 'Brand deleted successfully');
     }
-    // --- USER MANAGEMENT (Superadmin) ---
+
+    // ==========================================
+    // USER MANAGEMENT
+    // ==========================================
     public function users()
     {
         $users = User::latest()->paginate(10);
@@ -312,12 +342,10 @@ class AdminController extends Controller
 
     public function storeUser(\App\Http\Requests\StoreUserRequest $request)
     {
-        // Validation handled by StoreUserRequest
-
         User::create([
             'name' => $request->name,
             'email' => $request->email,
-            'password' => \Hash::make($request->password),
+            'password' => Hash::make($request->password), // Fix: Hash::make
             'role' => $request->role,
             'phone' => $request->phone,
             'address' => $request->address,
@@ -333,8 +361,6 @@ class AdminController extends Controller
 
     public function updateUser(\App\Http\Requests\UpdateUserRequest $request, User $user)
     {
-        // Validation handled by UpdateUserRequest
-
         $data = [
             'name' => $request->name,
             'email' => $request->email,
@@ -344,7 +370,7 @@ class AdminController extends Controller
         ];
 
         if ($request->filled('password')) {
-            $data['password'] = \Hash::make($request->password);
+            $data['password'] = Hash::make($request->password); // Fix: Hash::make
         }
 
         $user->update($data);
@@ -354,7 +380,8 @@ class AdminController extends Controller
 
     public function destroyUser(User $user)
     {
-        if ($user->id === auth()->id()) {
+        // Fix: Auth::id()
+        if ($user->id === Auth::id()) {
             return back()->with('error', 'You cannot delete yourself.');
         }
         
@@ -362,10 +389,12 @@ class AdminController extends Controller
         return redirect()->route('admin.users.index')->with('success', 'User deleted successfully');
     }
 
-    // --- MAINTENANCE MANAGEMENT ---
+    // ==========================================
+    // MAINTENANCE MANAGEMENT
+    // ==========================================
     public function maintenances()
     {
-        $maintenances = \App\Models\Maintenance::with('car')->latest()->paginate(10);
+        $maintenances = Maintenance::with('car')->latest()->paginate(10);
         return view('admin.maintenances.index', compact('maintenances'));
     }
 
@@ -386,18 +415,18 @@ class AdminController extends Controller
             'status' => 'required|in:pending,completed,in_progress',
         ]);
 
-        \App\Models\Maintenance::create($request->all());
+        Maintenance::create($request->all());
 
         return redirect()->route('admin.maintenances.index')->with('success', 'Maintenance record added successfully');
     }
 
-    public function editMaintenance(\App\Models\Maintenance $maintenance)
+    public function editMaintenance(Maintenance $maintenance)
     {
         $cars = Car::all();
         return view('admin.maintenances.edit', compact('maintenance', 'cars'));
     }
 
-    public function updateMaintenance(Request $request, \App\Models\Maintenance $maintenance)
+    public function updateMaintenance(Request $request, Maintenance $maintenance)
     {
         $request->validate([
             'car_id' => 'required|exists:cars,id',
@@ -413,9 +442,26 @@ class AdminController extends Controller
         return redirect()->route('admin.maintenances.index')->with('success', 'Maintenance record updated successfully');
     }
 
-    public function destroyMaintenance(\App\Models\Maintenance $maintenance)
+    public function destroyMaintenance(Maintenance $maintenance)
     {
         $maintenance->delete();
         return redirect()->route('admin.maintenances.index')->with('success', 'Maintenance record deleted successfully');
     }
-}
+
+    public function importCars(Request $request) 
+    {
+        
+        $request->validate([
+            'file' => 'required|mimes:xlsx,xls,csv'
+        ]);
+
+       
+        try {
+            Excel::import(new CarsImport, $request->file('file'));
+            return redirect()->back()->with('success', 'Data mobil berhasil di-import!');
+        } catch (\Exception $e) {
+            return redirect()->back()->with('error', 'Gagal import: ' . $e->getMessage());
+        }
+    }
+
+} 
